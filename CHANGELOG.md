@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.1.13] - 2026-12-04
+
+### Added
+- **Automatic Clipboard Clearing:** Added a security feature that automatically clears the system clipboard 60 seconds after a password is copied. The application verifies the clipboard content before clearing to prevent accidental deletion of user data. A dynamic status bar now shows the countdown and clear confirmation.
+
+---
+
 ## [v1.1.12] - 2026-11-21
 
 ### Fixed
@@ -13,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security & Reliability
 - **KDF Parameter Validation:** Added strict validation for the `kdf_n` parameter in imported backup files (restricting it to safe bounds). This prevents maliciously crafted backup files from causing memory exhaustion (Local DoS) during decryption.
+
+---
 
 ## [v1.1.11] - 2026-11-19
 

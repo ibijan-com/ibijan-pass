@@ -185,6 +185,12 @@ No. The project has not yet undergone an independent third-party security audit.
 
 No. Critical files use atomic replacement to reduce the risk of incomplete writes and certain forms of file corruption. This is a reliability measure, not a guarantee against every possible failure, such as storage-device failure or broader system damage. Maintain regular backups.
 
+### Are clipboard contents automatically protected or cleared?
+
+Yes. When you copy a password using iBijan Pass, a 60-second timer starts and is displayed in the status bar. After 60 seconds, the application checks if the clipboard still contains that password. If it does, the clipboard is cleared automatically. If you copy something else in the meantime, the auto-clear is cancelled to prevent accidental data loss. 
+
+Note that system-level clipboard managers (like Windows Clipboard History or third-party tools) may still retain a copy of the text.
+
 ---
 
 ## Installation and Compatibility

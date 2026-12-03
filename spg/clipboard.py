@@ -1,14 +1,6 @@
-"""
-Clipboard management and UI tooltips for SPG.
-
-Provides cross-platform clipboard functionality (Linux, macOS, Windows)
-and a simple ToolTip class for Tkinter widgets.
-"""
-
 import subprocess
 import tkinter as tk
 from tkinter import messagebox
-
 
 class ClipboardManager:
     def __init__(self):
@@ -31,6 +23,45 @@ class ClipboardManager:
                              "Could not copy to clipboard using any method.\n"
                              "Please copy manually:\n\n" + text)
         return False
+
+    def get_clipboard_text(self) -> str:
+        """Retrieve the current text from the clipboard."""
+        try:
+            result = subprocess.run(["xclip", "-selection", "clipboard", "-o"], capture_output=True, text=True, timeout=2)
+            if result.returncode == 0:
+                return result.stdout
+        except Exception:
+            pass
+
+        try:
+            result = subprocess.run("pbpaste", capture_output=True, text=True, shell=True, timeout=2)
+            if result.returncode == 0:
+                return result.stdout
+        except Exception:
+            pass
+
+        try:
+            temp_root = tk.Tk()
+            temp_root.withdraw()
+            text = temp_root.clipboard_get()
+            temp_root.destroy()
+            return text
+        except Exception:
+            pass
+
+        return ""
+
+    def clear_clipboard(self):
+        """Clear the system clipboard."""
+        try:
+            temp_root = tk.Tk()
+            temp_root.withdraw()
+            temp_root.clipboard_clear()
+            temp_root.clipboard_append("")
+            temp_root.update()
+            temp_root.destroy()
+        except Exception as e:
+            print(f"Could not clear clipboard: {e}")
 
     def _try_xclip(self, text: str) -> bool:
         try:
@@ -69,26 +100,20 @@ class ClipboardManager:
 # Singleton instance
 clipboard_manager = ClipboardManager()
 
-
 def detect_clipboard_method() -> str:
-    """Returns a string describing the active clipboard method for the status bar."""
     try:
         if subprocess.run(["which", "xclip"], capture_output=True).returncode == 0:
             return "xclip (Linux)"
     except Exception:
         pass
-
     try:
         if subprocess.run(["which", "pbcopy"], capture_output=True).returncode == 0:
             return "pbcopy (macOS)"
     except Exception:
         pass
-
     return "tkinter (fallback)"
 
-
 class ToolTip:
-    """Creates a floating tooltip when hovering over a widget."""
     def __init__(self, widget, text):
         self.widget = widget
         self.text = text
@@ -128,7 +153,7 @@ class ToolTip:
         tw.wm_geometry(f"+{x}+{y}")
         label = tk.Label(tw, text=self.text, justify="left",
                          background="#ffffe0", relief="solid", borderwidth=1,
-                         font=("Arial", 10))
+                         font=("Helvetica", 10))
         label.pack(ipadx=1)
 
     def hide_tip(self, event=None):

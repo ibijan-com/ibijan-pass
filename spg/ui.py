@@ -5,7 +5,8 @@ import os
 from .clipboard import clipboard_manager, ToolTip
 from .config import (
     APP_VERSION, APP_WEBSITE, CONFIG_DIR, PASSWORD_PATTERNS, DEFAULT_PATTERN,
-    BRAND_PRIMARY, BRAND_DARK, COLOR_SUCCESS, COLOR_DANGER, COLOR_NEUTRAL
+    BRAND_PRIMARY, BRAND_DARK, COLOR_SUCCESS, COLOR_DANGER, COLOR_NEUTRAL,
+    CLIPBOARD_CLEAR_TIMEOUT
 )
 from .crypto import is_master_set, setup_master_password, verify_master_password, get_fernet, KeyIntegrityError, lock_fernet
 from .validators import (
@@ -88,7 +89,6 @@ class SPGApp:
         self.root = root
         self.root.title(f"iBijan Pass v{APP_VERSION} - Memorable Password Generation")
         
-        # Reduced minsize since bottom section is gone
         self.root.minsize(720, 680)
         self.root.maxsize(1000, 900)
         self.root.configure(bg="#FFFFFF")
@@ -108,9 +108,10 @@ class SPGApp:
                 print(f"Could not load icon: {e}")
                         
         self.last_generated_password = ""
+        self._clipboard_timer_id = None
+        self._status_timer_id = None
         self._setup_styles()
         
-        # Build Menu Bar
         self._build_menu()
 
         self.root.bind_class("Entry", "<Control-a>", self._select_all)
@@ -121,6 +122,61 @@ class SPGApp:
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
         self.check_authentication()
 
+    # ==========================================
+    # CLIPBOARD & STATUS BAR LOGIC
+    # ==========================================
+    def _copy_to_clipboard_and_schedule_clear(self, text):
+        """Copies text, shows a status, and schedules it for clearing."""
+        if not clipboard_manager.copy_to_clipboard(text):
+            return False
+            
+        # Cancel any existing clipboard timer
+        if self._clipboard_timer_id:
+            self.root.after_cancel(self._clipboard_timer_id)
+            
+        # Update status bar (Keep it visible for 60 seconds)
+        self.show_status(f"Copied to clipboard. Auto-clearing in {CLIPBOARD_CLEAR_TIMEOUT}s...", BRAND_PRIMARY, duration=CLIPBOARD_CLEAR_TIMEOUT * 1000)
+        
+        # Schedule the clear operation
+        self._clipboard_timer_id = self.root.after(
+            CLIPBOARD_CLEAR_TIMEOUT * 1000, 
+            self._clear_clipboard_if_matches, 
+            text
+        )
+        return True
+
+    def _clear_clipboard_if_matches(self, expected_text):
+        """Checks if the clipboard still contains the password and clears it."""
+        self._clipboard_timer_id = None
+        current_text = clipboard_manager.get_clipboard_text()
+        
+        # Only clear if the clipboard still contains the generated password
+        if current_text == expected_text:
+            clipboard_manager.clear_clipboard()
+            # Show message for 5 seconds
+            self.show_status("Clipboard cleared automatically.", COLOR_DANGER, duration=5000)
+        else:
+            # User copied something else; cancel silently
+            self.show_status("Clipboard clear cancelled (content changed).", COLOR_NEUTRAL, duration=5000)
+
+    def show_status(self, message, color=BRAND_PRIMARY, duration=None):
+        """Shows a temporary message in the status bar."""
+        if hasattr(self, 'status_label') and self.status_label.winfo_exists():
+            self.status_label.config(text=message, fg=color)
+            
+            if self._status_timer_id:
+                self.root.after_cancel(self._status_timer_id)
+                self._status_timer_id = None
+                
+            if duration:
+                self._status_timer_id = self.root.after(
+                    duration, 
+                    lambda: self.status_label.config(text="") if hasattr(self, 'status_label') and self.status_label.winfo_exists() else None
+                )
+
+    # ==========================================
+    # UI SETUP & MENUS
+    # ==========================================
     def _build_menu(self):
         menubar = tk.Menu(self.root)
         
@@ -130,7 +186,7 @@ class SPGApp:
         file_menu.add_command(label="Import Data...", command=lambda: show_import_dialog(self.root, self.after_import_callback))
         file_menu.add_separator()
         file_menu.add_command(label="Open Config Folder", command=lambda: open_config_folder(self.root))
-        file_menu.add_command(label="File Locations", command=lambda: show_file_locations(self.root)) # Moved here
+        file_menu.add_command(label="File Locations", command=lambda: show_file_locations(self.root))
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.on_closing)
         menubar.add_cascade(label="File", menu=file_menu)
@@ -181,7 +237,6 @@ class SPGApp:
 
     def clear_screen(self):
         for widget in self.root.winfo_children():
-            # Don't destroy the menu
             if not isinstance(widget, tk.Menu):
                 widget.destroy()
 
@@ -269,13 +324,13 @@ class SPGApp:
         main_frame = tk.Frame(self.root, bg="#FFFFFF", padx=15, pady=15)
         main_frame.pack(fill="both", expand=True)
 
-        # Header (Simplified, no buttons)
+        # Header
         header_frame = tk.Frame(main_frame, bg="#FFFFFF")
         header_frame.pack(fill="x", pady=(0, 10))
         tk.Label(header_frame, text="🔐 iBijan Pass", font=("Helvetica", 16, "bold"), fg=BRAND_PRIMARY, bg="#FFFFFF").pack(side="left")
         tk.Label(header_frame, text=f"v{APP_VERSION}", font=("Helvetica", 9), fg=COLOR_NEUTRAL, bg="#FFFFFF").pack(side="left", padx=10, pady=5)
 
-        # Notebook (Expands to fill the rest of the window)
+        # Notebook
         self.notebook = ttk.Notebook(main_frame)
         self.notebook.pack(fill="both", expand=True, pady=(0, 0))
 
@@ -289,6 +344,12 @@ class SPGApp:
 
         self.notebook.bind("<<NotebookTabChanged>>", self.on_tab_change)
 
+        # Status Bar (Bold Font)
+        status_frame = tk.Frame(main_frame, bg="#FFFFFF")
+        status_frame.pack(fill="x", side="bottom", pady=(5, 0))
+        self.status_label = tk.Label(status_frame, text="", font=("Helvetica", 10, "bold"), bg="#FFFFFF")
+        self.status_label.pack()
+
     def on_tab_change(self, event):
         if hasattr(self, 'crypto_master_secret_entry'):
             self.crypto_master_secret_entry.delete(0, tk.END)
@@ -297,7 +358,6 @@ class SPGApp:
     # MENTAL MODE UI
     # ==========================================
     def build_mental_mode_ui(self, parent):
-        # --- Frame 1: Saved Patterns ---
         profile_frame = tk.LabelFrame(parent, text=" 📁 Saved Patterns ", font=("Helvetica", 10, "bold"), bg="#FFFFFF", fg=BRAND_PRIMARY)
         profile_frame.pack(fill="x", pady=(10, 5), padx=10)
         
@@ -318,7 +378,6 @@ class SPGApp:
 
         ttk.Button(profile_btn_frame, text="🗑️ Delete", style="Danger.TButton", command=self.delete_selected_profile).pack(side="left", padx=2)
 
-        # --- Frame 2: Password Settings ---
         settings_frame = tk.LabelFrame(parent, text=" 🔧 Password Settings ", font=("Helvetica", 10, "bold"), bg="#FFFFFF", fg=BRAND_PRIMARY)
         settings_frame.pack(fill="x", pady=(0, 5), padx=10)
         
@@ -331,13 +390,11 @@ class SPGApp:
         vcmd_svc = (self.root.register(validate_service_name), '%P')
         vcmd_cap = (self.root.register(validate_capitalize_letter), '%P')
 
-        # Row 0: Pattern Name
         tk.Label(settings_frame, text="Pattern Name:", bg="#FFFFFF").grid(row=0, column=0, sticky="w", padx=5, pady=5)
         self.profile_name_entry = PlaceholderEntry(settings_frame, placeholder="e.g., MyBasePattern", width=20)
         self.profile_name_entry.grid(row=0, column=1, padx=5, pady=5, sticky="we")
         ttk.Button(settings_frame, text="💾 Save Pattern", style="Success.TButton", command=self.save_current_profile).grid(row=0, column=2, padx=5, pady=5, sticky="w")
 
-        # Row 1: Prefix | Service Name
         tk.Label(settings_frame, text="Prefix:", bg="#FFFFFF").grid(row=1, column=0, sticky="w", padx=5, pady=5)
         self.prefix_entry = PlaceholderEntry(settings_frame, placeholder="e.g., London", width=20, validate="key", validatecommand=vcmd_pref)
         self.prefix_entry.grid(row=1, column=1, padx=5, pady=5, sticky="we")
@@ -347,7 +404,6 @@ class SPGApp:
         self.service_entry.grid(row=1, column=3, padx=5, pady=5, sticky="we")
         self.service_entry.bind("<Return>", lambda e: self.generate_password())
 
-        # Row 2: Base Number | Capitalize Letter
         tk.Label(settings_frame, text="Base Number:", bg="#FFFFFF").grid(row=2, column=0, sticky="w", padx=5, pady=5)
         self.base_entry = PlaceholderEntry(settings_frame, placeholder="e.g., 100", width=20, validate="key", validatecommand=vcmd_base)
         self.base_entry.grid(row=2, column=1, padx=5, pady=5, sticky="we")
@@ -356,7 +412,6 @@ class SPGApp:
         self.capitalize_entry = PlaceholderEntry(settings_frame, placeholder="e.g., G or GM", width=20, validate="key", validatecommand=vcmd_cap)
         self.capitalize_entry.grid(row=2, column=3, padx=5, pady=5, sticky="we")
 
-        # Row 3: Pattern | Special Characters
         tk.Label(settings_frame, text="Pattern:", bg="#FFFFFF").grid(row=3, column=0, sticky="w", padx=5, pady=5)
         self.pattern_var = tk.StringVar(value=DEFAULT_PATTERN)
         
@@ -379,16 +434,13 @@ class SPGApp:
         
         self.pattern_var.trace_add("write", lambda *args: self.pattern_preview_lbl.config(text=self.pattern_var.get()))
 
-        # Row 5: Note (spanning)
         tk.Label(settings_frame, text="Note (Optional):", bg="#FFFFFF").grid(row=5, column=0, sticky="w", padx=5, pady=5)
         self.note_entry = PlaceholderEntry(settings_frame, placeholder="e.g., Work Email Account", width=50)
         self.note_entry.grid(row=5, column=1, columnspan=3, padx=5, pady=5, sticky="we")
 
-        # Row 6: Require Master Password
         self.require_master_var = tk.BooleanVar(value=False)
         tk.Checkbutton(settings_frame, text="🔒 Require Master Password to load this pattern", variable=self.require_master_var, bg="#FFFFFF").grid(row=6, column=0, columnspan=4, sticky="w", padx=5, pady=(10, 5))
 
-        # --- Frame 3: Actions ---
         action_frame = tk.Frame(parent, bg="#FFFFFF")
         action_frame.pack(fill="x", pady=10, padx=10)
 
@@ -398,7 +450,6 @@ class SPGApp:
         ttk.Button(action_frame, text="👁️ Preview All", style="Primary.TButton", command=self.show_preview_all_dialog).pack(side="left", padx=5)
         ttk.Button(action_frame, text="🧹 Clear All", style="Danger.TButton", command=self.clear_inputs).pack(side="left", padx=5)
 
-        # --- Frame 4: Security Tip ---
         tip_frame = tk.Frame(parent, bg="#E8ECFA", bd=1, relief="solid")
         tip_frame.pack(fill="both", expand=True, pady=(5, 10), padx=10)
         
@@ -414,7 +465,6 @@ class SPGApp:
         
         tk.Label(top_frame, text="Cryptographic Mode generates site-specific passwords from a Master Secret without saving them.", font=("Helvetica", 9), fg=COLOR_NEUTRAL, bg="#FFFFFF").pack(anchor="w", padx=5)
 
-        # --- Frame 1: Saved Services ---
         service_frame = tk.LabelFrame(parent, text=" 🔐 Saved Services ", font=("Helvetica", 10, "bold"), bg="#FFFFFF", fg=BRAND_PRIMARY)
         service_frame.pack(fill="x", pady=(5, 5), padx=10)
         
@@ -429,23 +479,19 @@ class SPGApp:
         ttk.Button(service_frame, text="📥 Load", style="Primary.TButton", command=self.load_crypto_service).grid(row=0, column=2, padx=2, sticky="w")
         ttk.Button(service_frame, text="🗑️ Delete", style="Danger.TButton", command=self.delete_crypto_service).grid(row=0, column=3, padx=2, sticky="w")
 
-        # --- Frame 2: Generation Settings ---
         settings_frame = tk.LabelFrame(parent, text=" ⚙️ Generation Settings ", font=("Helvetica", 10, "bold"), bg="#FFFFFF", fg=BRAND_PRIMARY)
         settings_frame.pack(fill="x", pady=(0, 5), padx=10)
         
         settings_frame.columnconfigure(1, weight=1)
 
-        # Row 0: Master Secret
         tk.Label(settings_frame, text="Master Secret:", bg="#FFFFFF").grid(row=0, column=0, sticky="w", padx=5, pady=5)
         self.crypto_master_secret_entry = tk.Entry(settings_frame, width=20, show="*")
         self.crypto_master_secret_entry.grid(row=0, column=1, padx=5, pady=5, sticky="we")
 
-        # Row 1: Service Name
         tk.Label(settings_frame, text="Service Name:", bg="#FFFFFF").grid(row=1, column=0, sticky="w", padx=5, pady=5)
         self.crypto_svc_entry = PlaceholderEntry(settings_frame, placeholder="e.g., google", width=20)
         self.crypto_svc_entry.grid(row=1, column=1, padx=5, pady=5, sticky="we")
 
-        # Row 2: Account/Username
         tk.Label(settings_frame, text="Account/Username:", bg="#FFFFFF").grid(row=2, column=0, sticky="w", padx=5, pady=5)
         
         acct_frame = tk.Frame(settings_frame, bg="#FFFFFF")
@@ -467,12 +513,10 @@ class SPGApp:
         eye_btn = tk.Button(acct_frame, text="👁️‍🗨️", command=toggle_acct_visibility, relief="flat", bg="#FFFFFF", cursor="hand2")
         eye_btn.pack(side="left", padx=(2, 0))
 
-        # Row 3: Password Length
         tk.Label(settings_frame, text="Password Length:", bg="#FFFFFF").grid(row=3, column=0, sticky="w", padx=5, pady=5)
         self.crypto_length_var = tk.IntVar(value=16)
         tk.Spinbox(settings_frame, from_=4, to=128, textvariable=self.crypto_length_var, width=5).grid(row=3, column=1, padx=5, pady=5, sticky="w")
 
-        # Row 4: Checkboxes
         self.crypto_upper_var = tk.BooleanVar(value=True)
         self.crypto_lower_var = tk.BooleanVar(value=True)
         self.crypto_digits_var = tk.BooleanVar(value=True)
@@ -485,7 +529,6 @@ class SPGApp:
         tk.Checkbutton(policy_frame, text="Digits", variable=self.crypto_digits_var, bg="#FFFFFF").pack(side="left", padx=5)
         tk.Checkbutton(policy_frame, text="Symbols", variable=self.crypto_symbols_var, bg="#FFFFFF").pack(side="left", padx=5)
 
-        # --- Frame 3: Actions ---
         action_frame = tk.Frame(parent, bg="#FFFFFF")
         action_frame.pack(fill="x", pady=10, padx=10)
 
@@ -493,7 +536,6 @@ class SPGApp:
         ttk.Button(action_frame, text="💾 Save Service", style="Success.TButton", command=self.save_crypto_service_action).pack(side="left", padx=5)
         ttk.Button(action_frame, text="🧹 Clear", style="Danger.TButton", command=self.clear_crypto_inputs).pack(side="left", padx=5)
 
-        # --- Frame 4: Security Note ---
         tip_frame = tk.Frame(parent, bg="#E8ECFA", bd=1, relief="solid")
         tip_frame.pack(fill="both", expand=True, pady=(5, 10), padx=10)
         
@@ -610,8 +652,10 @@ class SPGApp:
                 use_symbols=self.crypto_symbols_var.get()
             )
             
-            clipboard_manager.copy_to_clipboard(pw)
-            messagebox.showinfo("Generated", f"Cryptographic password for '{svc}' generated and copied to clipboard.\n\n(This password is deterministic and will be the same every time).", parent=self.root)
+            if self._copy_to_clipboard_and_schedule_clear(pw):
+                messagebox.showinfo("Generated", f"Cryptographic password for '{svc}' generated and copied to clipboard.\n\n(This password is deterministic and will be the same every time).", parent=self.root)
+            else:
+                messagebox.showerror("Error", "Could not copy to clipboard.", parent=self.root)
             
         except Exception as e:
             messagebox.showerror("Error", str(e), parent=self.root)
@@ -747,12 +791,12 @@ class SPGApp:
         if warning: messagebox.showwarning("Warning", warning, parent=self.root)
             
         if pw:
-            if clipboard_manager.copy_to_clipboard(pw):
+            if self._copy_to_clipboard_and_schedule_clear(pw):
                 messagebox.showinfo("Generated", f"Password copied to clipboard:\n{pw}", parent=self.root)
             else:
                 messagebox.showinfo("Generated", f"Password (copy manually):\n{pw}", parent=self.root)
             self.last_generated_password = pw
-
+            
     def save_to_vault(self):
         svc = self.service_entry.get_value()
         if not svc:
@@ -815,9 +859,9 @@ class SPGApp:
         list_frame.pack(fill="both", expand=True, padx=20, pady=5)
 
         def copy_specific_pw(pw):
-            if clipboard_manager.copy_to_clipboard(pw):
-                messagebox.showinfo("Copied", "Password copied to clipboard!", parent=preview_window)
-
+            if self._copy_to_clipboard_and_schedule_clear(pw):
+                messagebox.showinfo("Copied", "Password copied to clipboard!\nIt will be cleared automatically in 60 seconds.", parent=preview_window)
+                
         def save_specific_pattern(pattern_key, entry_widget):
             name = entry_widget.get_value().strip()
             if not name:
@@ -932,8 +976,8 @@ class SPGApp:
                 return
             item = tree.item(selected[0])
             password = item['values'][1]
-            clipboard_manager.copy_to_clipboard(password)
-            messagebox.showinfo("Copied", "Password copied to clipboard!", parent=vw)
+            if self._copy_to_clipboard_and_schedule_clear(password):
+                messagebox.showinfo("Copied", "Password copied to clipboard!\nIt will be cleared automatically in 60 seconds.", parent=vw)
 
         def delete_selected():
             selected = tree.selection()

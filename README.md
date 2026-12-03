@@ -22,6 +22,7 @@ Unlike conventional password managers, iBijan Pass focuses primarily on **genera
 - **Portable Backup & Restore:** Export your Profiles, Crypto Services metadata, and Vault into a single `.ibpass` backup file protected by a custom backup password.
 - **Offline by Design:** Core password generation and local data management work without an internet connection. No telemetry is intentionally collected.
 - **Encrypted Local Storage:** Local application data is protected using Fernet authenticated encryption (AES-128-CBC with HMAC-SHA256). Sensitive files are protected with restrictive file permissions (`0600`) on supported POSIX systems.
+- **Automatic Clipboard Clearing:** Copied passwords are automatically removed from the clipboard after 60 seconds to prevent unauthorized access, with a smart check to ensure your other clipboard contents are safe.
 
 ---
 

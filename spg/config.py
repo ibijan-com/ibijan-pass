@@ -11,7 +11,7 @@ import os
 # Application metadata
 # ============================================================
 APP_NAME = "iBijan Pass" 
-APP_VERSION = "1.1.12"
+APP_VERSION = "1.1.13"
 APP_AUTHOR = "iBijan"
 APP_WEBSITE = "https://ibijan.com"
 APP_DESCRIPTION = "Offline, encrypted password generator with custom patterns"
@@ -73,3 +73,8 @@ APP_TAGLINE    = "Memorable Password Generation"
 
 UI_FONT_FAMILY = "Helvetica" 
 UI_FONT_SIZE = 10
+
+# ============================================================
+# Clipboard Settings
+# ============================================================
+CLIPBOARD_CLEAR_TIMEOUT = 60  # Seconds
